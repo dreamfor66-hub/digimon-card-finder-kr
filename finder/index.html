@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b1020" />
+    <meta
+      name="description"
+      content="개인용 디지몬 카드 다중 조건 검색 도구"
+    />
+    <title>디지몬 카드 검색기</title>
+    <link rel="stylesheet" href="styles.css?v=45" />
+  </head>
+  <body>
+    <a class="skip-link" href="#results">검색 결과로 건너뛰기</a>
+
+    <header class="site-header">
+      <h1 class="app-title">디지몬 카드 검색기</h1>
+      <nav class="page-tabs" aria-label="페이지 전환">
+        <button id="cardsPageButton" class="page-tab" type="button" data-page="cards" aria-pressed="true">카드</button>
+        <button id="deckPageButton" class="page-tab" type="button" data-page="deck" aria-pressed="false">덱 편집</button>
+        <button id="proxyPageButton" class="page-tab" type="button" data-page="proxy" aria-pressed="false">프록시 인쇄</button>
+      </nav>
+      <div class="header-search-tools">
+        <label class="search-box" for="keywordInput">
+          <span class="search-icon" aria-hidden="true"></span>
+          <span class="sr-only">카드명 또는 효과 텍스트 검색</span>
+          <input
+            id="keywordInput"
+            type="search"
+            autocomplete="off"
+            placeholder="카드명 또는 효과 텍스트 검색"
+          />
+          <kbd>/</kbd>
+        </label>
+        <label class="exact-search-toggle" for="exactMatch">
+          <input id="exactMatch" type="checkbox" />
+          <span>정확하게 일치</span>
+        </label>
+      </div>
+    </header>
+
+    <main>
+
+      <div class="mobile-filter-bar">
+        <button id="openFilters" class="filter-open-button" type="button">
+          <span class="sliders-icon" aria-hidden="true"></span>
+          필터
+          <span id="mobileFilterCount" class="count-badge" hidden>0</span>
+        </button>
+        <p id="mobileResultCount">0장</p>
+      </div>
+
+      <div id="filterBackdrop" class="filter-backdrop" hidden></div>
+
+      <div class="app-shell">
+        <aside id="filterPanel" class="filter-panel" aria-label="카드 필터">
+          <button id="closeFilters" class="icon-button mobile-only" type="button" aria-label="필터 닫기">
+            <span aria-hidden="true">×</span>
+          </button>
+          <p class="deck-filter-heading">카드 필터</p>
+
+          <form id="filterForm">
+            <section class="sidebar-text-searches" aria-label="세부 텍스트 검색">
+              <label class="sidebar-text-search name-search" for="nameKeywordInput">
+                <span>이름</span>
+                <input id="nameKeywordInput" type="search" autocomplete="off" placeholder="카드명 검색" />
+              </label>
+              <label class="sidebar-text-search" for="topTextKeywordInput">
+                <span>효과 텍스트</span>
+                <input id="topTextKeywordInput" type="search" autocomplete="off" placeholder="상단 효과 검색" />
+              </label>
+              <label class="sidebar-text-search" for="bottomTextKeywordInput">
+                <span>진화원 텍스트</span>
+                <input id="bottomTextKeywordInput" type="search" autocomplete="off" placeholder="진화원 효과 검색" />
+              </label>
+              <label class="sidebar-exact-search" for="detailExactMatch">
+                <input id="detailExactMatch" type="checkbox" />
+                <span>정확하게 일치</span>
+              </label>
+            </section>
+
+            <section class="filter-group color-filter-group" aria-labelledby="colorFilterTitle">
+              <h2 id="colorFilterTitle" class="filter-group-title">색상</h2>
+              <div class="group-heading-row">
+                <div class="mini-toggle" role="group" aria-label="색상 결합 방식">
+                  <button type="button" data-color-mode="any" aria-pressed="true">하나라도</button>
+                  <button type="button" data-color-mode="all" aria-pressed="false">모두</button>
+                </div>
+              </div>
+              <div id="colorFilters" class="color-filter-grid"></div>
+            </section>
+
+            <section class="filter-group" aria-labelledby="cardTypeFilterTitle">
+              <h2 id="cardTypeFilterTitle" class="filter-group-title">카드 종류</h2>
+              <div id="cardTypeFilters" class="flag-grid type-flag-grid"></div>
+            </section>
+
+            <section class="filter-group" aria-labelledby="levelFilterTitle">
+              <h2 id="levelFilterTitle" class="filter-group-title">레벨</h2>
+              <div id="levelFilters" class="flag-grid level-flag-grid"></div>
+            </section>
+
+            <div class="filter-group filter-selects">
+              <label>
+                <span>수록 상품</span>
+                <select id="packFilter">
+                  <option value="">전체</option>
+                </select>
+              </label>
+            </div>
+
+            <section class="filter-group" aria-labelledby="featureFilterTitle">
+              <h2 id="featureFilterTitle" class="filter-group-title">특징</h2>
+              <input
+                id="featureFilter"
+                class="text-filter"
+                type="text"
+                autocomplete="off"
+                placeholder="예: 성장기, 바이러스종"
+              />
+            </section>
+
+            <section class="filter-group" aria-labelledby="playCostFilterTitle">
+              <h2 id="playCostFilterTitle" class="filter-group-title">등장 코스트</h2>
+              <div class="range-inputs">
+                <label>
+                  <span>최소</span>
+                  <input id="playCostMin" type="number" min="0" inputmode="numeric" placeholder="0" />
+                </label>
+                <span aria-hidden="true">–</span>
+                <label>
+                  <span>최대</span>
+                  <input id="playCostMax" type="number" min="0" inputmode="numeric" placeholder="20" />
+                </label>
+              </div>
+            </section>
+
+            <section class="filter-group" aria-labelledby="evoCostFilterTitle">
+              <h2 id="evoCostFilterTitle" class="filter-group-title">진화 코스트</h2>
+              <div class="range-inputs">
+                <label>
+                  <span>최소</span>
+                  <input id="evoCostMin" type="number" min="0" inputmode="numeric" placeholder="0" />
+                </label>
+                <span aria-hidden="true">–</span>
+                <label>
+                  <span>최대</span>
+                  <input id="evoCostMax" type="number" min="0" inputmode="numeric" placeholder="7" />
+                </label>
+              </div>
+            </section>
+
+            <button id="sidebarResetFilters" class="sidebar-reset secondary-button" type="button">필터 초기화</button>
+
+          </form>
+
+          <div class="filter-actions mobile-filter-actions">
+            <button id="applyFilters" class="primary-button mobile-only" type="button">
+              <span id="applyResultCount">0장</span> 보기
+            </button>
+          </div>
+        </aside>
+
+        <section id="results" class="results-panel" aria-labelledby="resultsTitle">
+          <h2 id="resultsTitle" class="sr-only">카드 검색 결과</h2>
+          <div class="results-heading">
+            <div class="search-panel-heading">
+              <p class="workspace-label">카드 검색</p>
+              <p class="result-summary"><span id="resultCount">0</span>장 검색됨</p>
+            </div>
+            <div class="results-controls">
+              <button id="deckFilterButton" class="deck-filter-button secondary-button" type="button">필터</button>
+              <label class="compact-parallel">
+                <span>패러렐</span>
+                <input id="parallelFilter" type="checkbox" />
+                <span class="switch" aria-hidden="true"></span>
+              </label>
+              <button id="resetFilters" class="toolbar-reset" type="button">초기화</button>
+              <label class="sort-control">
+                <span class="sr-only">정렬</span>
+                <select id="sortSelect">
+                  <option value="cardNo">카드번호순</option>
+                  <option value="packRecent">최신순</option>
+                  <option value="name">이름순</option>
+                  <option value="levelAsc">레벨 낮은순</option>
+                  <option value="levelDesc">레벨 높은순</option>
+                  <option value="costAsc">등장 코스트 낮은순</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div id="activeFilters" class="active-filters" aria-label="적용된 필터"></div>
+
+          <div id="loadingState" class="state-card" role="status">
+            <span class="loader" aria-hidden="true"></span>
+            <h3>카드 인덱스를 불러오는 중</h3>
+            <p>잠시만 기다려 주세요.</p>
+          </div>
+
+          <div id="errorState" class="state-card" hidden>
+            <span class="state-icon" aria-hidden="true">!</span>
+            <h3>카드 데이터를 읽지 못했습니다</h3>
+            <p id="errorMessage">동기화 파일을 확인해 주세요.</p>
+          </div>
+
+          <div id="emptyState" class="state-card" hidden>
+            <span class="state-icon" aria-hidden="true">0</span>
+            <h3>조건에 맞는 카드가 없어요</h3>
+            <p>조건 하나를 지우거나 코스트 범위를 넓혀보세요.</p>
+            <button id="emptyReset" class="secondary-button" type="button">필터 초기화</button>
+          </div>
+
+          <div id="cardGrid" class="card-grid" aria-live="polite"></div>
+
+          <div class="load-more-wrap">
+            <button id="loadMore" class="secondary-button load-more" type="button" hidden>
+              더 보기 <span id="remainingCount"></span>
+            </button>
+          </div>
+        </section>
+
+        <section id="deckWorkbench" class="deck-workbench" aria-labelledby="deckWorkbenchTitle" hidden>
+          <div class="deck-heading">
+            <div class="deck-heading-main">
+              <div class="deck-library-tools">
+                <span class="deck-kicker">덱 편집</span>
+                <button id="openDeckSave" type="button">저장</button>
+                <button id="openDeckLibrary" type="button">내 덱 리스트</button>
+              </div>
+              <h2 id="deckWorkbenchTitle">현재 덱 <span><b id="deckTotalCount">0</b>장</span></h2>
+              <div class="deck-capacities" aria-label="덱 장수">
+                <span>메인 <b id="deckMainCount">0</b> / 50</span>
+                <span>디지타마 <b id="deckDigitamaCount">0</b> / 5</span>
+              </div>
+            </div>
+            <div class="deck-summary-area">
+              <div id="deckComposition" class="deck-composition" aria-label="덱 구성 비율">
+                <div class="deck-ratio-column" data-deck-ratio="2"><span class="deck-ratio-track"><i></i></span><small>Lv.2</small><b class="deck-ratio-value">0</b></div>
+                <div class="deck-ratio-column" data-deck-ratio="3"><span class="deck-ratio-track"><i></i></span><small>Lv.3</small><b class="deck-ratio-value">0</b></div>
+                <div class="deck-ratio-column" data-deck-ratio="4"><span class="deck-ratio-track"><i></i></span><small>Lv.4</small><b class="deck-ratio-value">0</b></div>
+                <div class="deck-ratio-column" data-deck-ratio="5"><span class="deck-ratio-track"><i></i></span><small>Lv.5</small><b class="deck-ratio-value">0</b></div>
+                <div class="deck-ratio-column" data-deck-ratio="6"><span class="deck-ratio-track"><i></i></span><small>Lv.6</small><b class="deck-ratio-value">0</b></div>
+                <div class="deck-ratio-column" data-deck-ratio="7"><span class="deck-ratio-track"><i></i></span><small>Lv.7</small><b class="deck-ratio-value">0</b></div>
+                <div class="deck-ratio-column" data-deck-ratio="tamer"><span class="deck-ratio-track"><i></i></span><small>테이머</small><b class="deck-ratio-value">0</b></div>
+                <div class="deck-ratio-column" data-deck-ratio="option"><span class="deck-ratio-track"><i></i></span><small>옵션</small><b class="deck-ratio-value">0</b></div>
+              </div>
+              <div class="deck-summary-actions">
+                <button id="toggleDeckLayout" class="deck-layout-button secondary-button" type="button" aria-pressed="false">가로용 레이아웃으로 전환하기</button>
+                <button id="clearDeck" class="deck-clear-button secondary-button" type="button">덱 편집 초기화</button>
+              </div>
+            </div>
+          </div>
+          <div id="deckGrid" class="deck-card-grid" aria-label="덱 카드 목록" aria-live="polite"></div>
+        </section>
+
+        <section id="proxyWorkbench" class="proxy-workbench" aria-labelledby="proxyWorkbenchTitle" hidden>
+          <div class="proxy-heading">
+            <div>
+              <p class="deck-kicker">프록시 인쇄</p>
+              <h2 id="proxyWorkbenchTitle">A4 배치 <span><b id="proxyCount">0</b> / 9장</span></h2>
+            </div>
+            <div class="proxy-heading-actions">
+              <button id="proxyClear" class="secondary-button" type="button">배치 초기화</button>
+              <button id="printProxy" class="proxy-print-button primary-button" type="button">인쇄</button>
+            </div>
+          </div>
+
+          <div class="proxy-controls" aria-label="프록시 인쇄 레이아웃 설정">
+            <label class="proxy-number-control">
+              <span>카드 크기</span>
+              <input id="proxyCardSize" type="text" value="63" inputmode="decimal" pattern="[0-9]*[.]?[0-9]*" />
+              <em>mm</em>
+            </label>
+            <label class="proxy-number-control">
+              <span>좌우 간격</span>
+              <input id="proxyGapX" type="text" value="1" inputmode="decimal" pattern="[0-9]*[.]?[0-9]*" />
+              <em>mm</em>
+            </label>
+            <label class="proxy-number-control">
+              <span>상하 간격</span>
+              <input id="proxyGapY" type="text" value="1" inputmode="decimal" pattern="[0-9]*[.]?[0-9]*" />
+              <em>mm</em>
+            </label>
+            <label class="proxy-normalize-control">
+              <input id="proxyNormalize" type="checkbox" checked />
+              <span>규격에 맞지 않는 카드를 맞추기</span>
+            </label>
+            <div class="proxy-paper-tone" role="group" aria-label="A4 용지 색상">
+              <button type="button" data-paper-tone="white" aria-pressed="true">A4 화이트</button>
+              <button type="button" data-paper-tone="black" aria-pressed="false">A4 블랙</button>
+            </div>
+          </div>
+
+          <div class="proxy-paper-scroll">
+            <div id="proxyPaper" class="proxy-paper" data-paper-tone="white">
+              <div id="proxyGrid" class="proxy-card-grid" aria-label="프록시 카드 배치" aria-live="polite"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer>
+      <p>개인용 로컬 도구 · <span id="dataStatus">데이터 확인 중</span></p>
+      <a href="https://digimoncard.co.kr/cardlist" target="_blank" rel="noreferrer">공식 카드리스트 열기 ↗</a>
+    </footer>
+
+    <dialog id="cardDialog" class="card-dialog">
+      <button id="closeDialog" class="dialog-close" type="button" aria-label="상세 닫기">×</button>
+      <div id="dialogContent"></div>
+    </dialog>
+
+    <dialog id="deckLibraryDialog" class="deck-library-dialog" aria-labelledby="deckLibraryTitle">
+      <div class="deck-library-heading">
+        <h2 id="deckLibraryTitle">내 덱 리스트</h2>
+        <button id="closeDeckLibrary" class="secondary-button" type="button" aria-label="내 덱 리스트 닫기">닫기</button>
+      </div>
+      <p class="deck-library-hint">이 브라우저에 저장됩니다. 불러오면 현재 편집 중인 덱이 교체되며, 삭제되거나 정보가 변경된 카드는 제외됩니다.</p>
+      <p id="deckLibraryStatus" class="deck-library-status" role="status" aria-live="polite"></p>
+      <div id="savedDeckList" class="saved-deck-list"></div>
+    </dialog>
+
+    <dialog id="deckSaveDialog" class="deck-library-dialog" aria-labelledby="deckSaveTitle">
+      <div class="deck-library-heading">
+        <h2 id="deckSaveTitle">덱 저장</h2>
+        <button id="closeDeckSave" class="secondary-button" type="button">닫기</button>
+      </div>
+      <p class="deck-library-hint">현재 편집 중인 덱을 이 브라우저에 저장합니다.</p>
+      <form id="deckSaveForm" class="deck-save-form">
+        <label for="savedDeckName">새 덱 이름</label>
+        <div><input id="savedDeckName" type="text" maxlength="60" required autocomplete="off" placeholder="예: 제스몬 덱" /><button class="primary-button" type="submit">새로 저장</button></div>
+      </form>
+      <details id="deckOverwriteDetails" class="deck-overwrite-details">
+        <summary>새로 저장하지 않고 기존 덱에 덮어쓰기</summary>
+        <form id="deckOverwriteForm" class="deck-save-form">
+          <label for="deckOverwriteTarget">덮어쓸 덱 선택</label>
+          <div><select id="deckOverwriteTarget" required></select><button id="overwriteDeck" class="secondary-button" type="submit">덮어쓰기</button></div>
+          <small>선택한 덱의 이름은 유지하고 카드 구성을 현재 덱으로 교체합니다.</small>
+        </form>
+      </details>
+      <p id="deckSaveStatus" class="deck-library-status" role="status" aria-live="polite"></p>
+    </dialog>
+
+    <dialog id="deckAlertDialog" class="deck-alert-dialog" aria-labelledby="deckAlertTitle">
+      <section class="deck-alert-card">
+        <p id="deckAlertTitle" class="deck-alert-kicker">카드를 추가할 수 없어요</p>
+        <p id="deckAlertMessage" class="deck-alert-message"></p>
+        <button id="closeDeckAlert" class="primary-button" type="button">확인</button>
+      </section>
+    </dialog>
+
+    <script src="data/cards.js?v=event-basic-metadata-3"></script>
+    <script src="app.js?v=34"></script>
+  </body>
+</html>
