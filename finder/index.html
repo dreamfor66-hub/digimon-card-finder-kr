@@ -9,7 +9,7 @@
       content="개인용 디지몬 카드 다중 조건 검색 도구"
     />
     <title>디지몬 카드 검색기</title>
-    <link rel="stylesheet" href="styles.css?v=45" />
+    <link rel="stylesheet" href="styles.css?v=48" />
   </head>
   <body>
     <a class="skip-link" href="#results">검색 결과로 건너뛰기</a>
@@ -228,6 +228,7 @@
                 <span class="deck-kicker">덱 편집</span>
                 <button id="openDeckSave" type="button">저장</button>
                 <button id="openDeckLibrary" type="button">내 덱 리스트</button>
+                <button id="openDeckExport" type="button">내보내기</button>
               </div>
               <h2 id="deckWorkbenchTitle">현재 덱 <span><b id="deckTotalCount">0</b>장</span></h2>
               <div class="deck-capacities" aria-label="덱 장수">
@@ -252,6 +253,7 @@
               </div>
             </div>
           </div>
+          <a class="mobile-workbench-jump secondary-button" href="#results">카드 고르기</a>
           <div id="deckGrid" class="deck-card-grid" aria-label="덱 카드 목록" aria-live="polite"></div>
         </section>
 
@@ -259,7 +261,7 @@
           <div class="proxy-heading">
             <div>
               <p class="deck-kicker">프록시 인쇄</p>
-              <h2 id="proxyWorkbenchTitle">A4 배치 <span><b id="proxyCount">0</b> / 9장</span></h2>
+              <h2 id="proxyWorkbenchTitle">A4 배치 <span>총 <b id="proxyCount">0</b>장</span></h2>
             </div>
             <div class="proxy-heading-actions">
               <button id="proxyClear" class="secondary-button" type="button">배치 초기화</button>
@@ -293,9 +295,15 @@
             </div>
           </div>
 
-          <div class="proxy-paper-scroll">
-            <div id="proxyPaper" class="proxy-paper" data-paper-tone="white">
-              <div id="proxyGrid" class="proxy-card-grid" aria-label="프록시 카드 배치" aria-live="polite"></div>
+          <div class="proxy-pagination" aria-label="프록시 페이지 이동">
+            <button id="proxyPrevious" class="secondary-button" type="button">이전 페이지</button>
+            <span id="proxyPageStatus" role="status" aria-live="polite">1 / 1 페이지</span>
+            <button id="proxyNext" class="secondary-button" type="button">다음 페이지</button>
+          </div>
+          <a class="mobile-workbench-jump secondary-button" href="#results">카드 고르기</a>
+          <div id="proxyFrame" class="proxy-paper-scroll">
+            <div id="proxyCarousel" class="proxy-carousel" aria-label="A4 배치 미리보기" tabindex="-1">
+              <div id="proxyTrack" class="proxy-track"></div>
             </div>
           </div>
         </section>
@@ -320,6 +328,8 @@
       <p class="deck-library-hint">이 브라우저에 저장됩니다. 불러오면 현재 편집 중인 덱이 교체되며, 삭제되거나 정보가 변경된 카드는 제외됩니다.</p>
       <p id="deckLibraryStatus" class="deck-library-status" role="status" aria-live="polite"></p>
       <div id="savedDeckList" class="saved-deck-list"></div>
+      <div class="deck-export-actions deck-backup-actions"><button id="downloadDeckBackup" class="secondary-button" type="button">덱 전체 백업</button><button id="openDeckRestore" class="secondary-button" type="button">백업 파일로 복원</button><input id="deckRestoreFile" type="file" accept=".json,.txt,application/json,text/plain" hidden /></div>
+      <p class="deck-library-hint">백업은 저장한 덱 전체를 JSON 파일로 내려받습니다. 복원하면 기존 덱은 그대로 두고, 같은 덱은 건너뛰며 새 덱만 추가합니다.</p>
     </dialog>
 
     <dialog id="deckSaveDialog" class="deck-library-dialog" aria-labelledby="deckSaveTitle">
@@ -343,6 +353,15 @@
       <p id="deckSaveStatus" class="deck-library-status" role="status" aria-live="polite"></p>
     </dialog>
 
+    <dialog id="deckExportDialog" class="deck-library-dialog" aria-labelledby="deckExportTitle">
+      <div class="deck-library-heading"><h2 id="deckExportTitle">덱 내보내기</h2><button id="closeDeckExport" class="secondary-button" type="button">닫기</button></div>
+      <p class="deck-library-hint">아래 목록을 복사해 <a href="https://aegis-digi.online/decks" target="_blank" rel="noreferrer">Aegis</a>의 ‘덱 가져오기’에 붙여넣으세요. 카드번호와 매수를 전달하며 일러스트 판본은 기본판으로 가져옵니다. Aegis에 없는 카드는 그쪽에서 제외될 수 있습니다.</p>
+      <label for="deckExportText">내보낼 카드 목록</label>
+      <textarea id="deckExportText" readonly spellcheck="false"></textarea>
+      <div class="deck-export-actions"><button id="copyDeckExport" class="primary-button" type="button">복사</button><button id="downloadDeckExport" class="secondary-button" type="button">TXT 저장</button></div>
+      <p id="deckExportStatus" class="deck-library-status" role="status" aria-live="polite"></p>
+    </dialog>
+
     <dialog id="deckAlertDialog" class="deck-alert-dialog" aria-labelledby="deckAlertTitle">
       <section class="deck-alert-card">
         <p id="deckAlertTitle" class="deck-alert-kicker">카드를 추가할 수 없어요</p>
@@ -351,7 +370,7 @@
       </section>
     </dialog>
 
-    <script src="data/cards.js?v=event-basic-metadata-3"></script>
-    <script src="app.js?v=34"></script>
+    <script src="data/cards.js?v=metadata-4"></script>
+    <script src="app.js?v=37"></script>
   </body>
 </html>

@@ -52,6 +52,8 @@
   };
   const deck = new Map();
   const proxyCards = [];
+  let proxyPage = 0;
+  let proxyContentDirty = true;
   let openedCard = null;
 
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -111,8 +113,9 @@
     deckAlertMessage: $("#deckAlertMessage"),
     deckFilterButton: $("#deckFilterButton"),
     proxyWorkbench: $("#proxyWorkbench"),
-    proxyGrid: $("#proxyGrid"),
-    proxyPaper: $("#proxyPaper"),
+    proxyFrame: $("#proxyFrame"),
+    proxyCarousel: $("#proxyCarousel"),
+    proxyTrack: $("#proxyTrack"),
     proxyCount: $("#proxyCount"),
     proxyCardSize: $("#proxyCardSize"),
     proxyGapX: $("#proxyGapX"),
@@ -346,6 +349,7 @@
       .map(normalize)
       .filter(Boolean);
     const selectedColors = [...state.colors];
+    const seenEventNumbers = new Set();
 
     const filtered = cards.filter((card) => {
       const searchText = cardSearchText(card);
@@ -356,7 +360,8 @@
       if (state.cardTypes.size && !state.cardTypes.has(card.cardType)) return false;
       if (state.levels.size && !state.levels.has(String(card.level))) return false;
       if (state.pack && card.pack !== state.pack) return false;
-      if (!state.includeParallel && card.isParallel) return false;
+      const isSelectedEvent = Boolean(state.pack && card.isEventCard);
+      if (!state.includeParallel && card.isParallel && !isSelectedEvent) return false;
 
       const cardColors = card.colors || [];
       if (selectedColors.length) {
@@ -373,6 +378,12 @@
       if (state.evoMin !== "" || state.evoMax !== "") {
         const evolutionCosts = (card.evolutionRequirements || []).map((requirement) => requirement.cost);
         if (!evolutionCosts.some((cost) => matchesRange(cost, state.evoMin, state.evoMax))) return false;
+      }
+      // An explicitly selected event pack should still show one entry per
+      // card number when all of its prints are alternate artwork.
+      if (!state.includeParallel && isSelectedEvent) {
+        if (seenEventNumbers.has(card.cardNo)) return false;
+        seenEventNumbers.add(card.cardNo);
       }
       return true;
     });
@@ -609,6 +620,113 @@
     } catch { el.deckLibraryStatus.textContent = "덱을 불러오지 못했습니다. 저장된 데이터를 확인해 주세요."; }
   }
 
+  const DECK_BACKUP_FORMAT = "digimon-card-finder.deck-backup";
+
+  function readStoredJson(key, fallback) {
+    try { const value = JSON.parse(localStorage.getItem(key) || "null"); return value ?? fallback; }
+    catch { return fallback; }
+  }
+
+  function downloadDeckBackup() {
+    try {
+      const library = readDeckLibrary();
+      const backup = {
+        format: DECK_BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(), source: location.origin,
+        library, currentDeck: readStoredJson(DECK_STORAGE_KEY, []), proxyLayout: readStoredJson(PROXY_LAYOUT_STORAGE_KEY, null),
+      };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json;charset=utf-8" }));
+      const link = document.createElement("a");
+      const stamp = backup.exportedAt.slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+      link.href = url; link.download = `digimon-decks-backup-${stamp}.json`;
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      el.deckLibraryStatus.textContent = `덱 ${library.length}개와 현재 편집 중인 덱을 백업 파일로 저장했습니다.`;
+    } catch { el.deckLibraryStatus.textContent = "백업 파일을 만들지 못했습니다. 브라우저의 로컬 저장소 설정을 확인해 주세요."; }
+  }
+
+  function aegisCode(cardNo) {
+    return String(cardNo).toUpperCase().replace(/^(BT|EX|ST|RB|LM)K?-/, "$1");
+  }
+
+  // 기존 사이트의 ‘내보내기 → TXT 저장’ 파일(현재 덱 1개)을 저장 덱 1개로 변환한다.
+  function deckRecordFromText(text, name) {
+    const byCode = new Map();
+    for (const card of cards) {
+      const code = aegisCode(card.cardNo);
+      if (!byCode.has(code)) byCode.set(code, card);
+    }
+    const entries = new Map();
+    let missing = 0;
+    for (const line of text.split(/\r?\n/)) {
+      const match = line.trim().match(/^(\d+)\s+.*?(\S+)$/);
+      if (!match || line.trim().startsWith("//")) continue;
+      const card = byCode.get(match[2].toUpperCase());
+      if (!card) { missing += Number(match[1]); continue; }
+      const previous = entries.get(card.uid);
+      entries.set(card.uid, { uid: card.uid, cardNo: card.cardNo, count: (previous?.count || 0) + Number(match[1]), signature: deckCardSignature(card) });
+    }
+    if (!entries.size) return { record: null, missing };
+    return { record: { id: crypto.randomUUID(), name, updatedAt: new Date().toISOString(), cards: [...entries.values()] }, missing };
+  }
+
+  function sameDeckCards(a, b) {
+    const key = (list) => JSON.stringify(list.map((entry) => [entry.uid, entry.cardNo, Number(entry.count) || 0]).sort());
+    return key(a) === key(b);
+  }
+
+  async function restoreDeckBackup(file) {
+    try {
+      const text = await file.text();
+      let incoming = [];
+      let currentDeck = null;
+      let proxyLayout = null;
+      let missing = 0;
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch { parsed = null; }
+      if (parsed && parsed.format === DECK_BACKUP_FORMAT) {
+        incoming = Array.isArray(parsed.library) ? parsed.library : [];
+        currentDeck = Array.isArray(parsed.currentDeck) ? parsed.currentDeck : null;
+        proxyLayout = parsed.proxyLayout && typeof parsed.proxyLayout === "object" ? parsed.proxyLayout : null;
+      } else if (Array.isArray(parsed)) {
+        incoming = parsed; // localStorage 덱 리스트 값을 그대로 저장한 파일
+      } else if (!parsed && /^\s*\d+\s+\S/m.test(text)) {
+        const converted = deckRecordFromText(text, file.name.replace(/\.[^.]+$/, "") || "가져온 덱");
+        missing = converted.missing;
+        if (converted.record) incoming = [converted.record];
+      } else {
+        el.deckLibraryStatus.textContent = "덱 백업 파일 형식이 아닙니다.";
+        return;
+      }
+      incoming = incoming.filter((item) => item && typeof item.name === "string" && Array.isArray(item.cards));
+      const saved = readDeckLibrary();
+      let added = 0;
+      let skipped = 0;
+      for (const item of incoming) {
+        const sameId = saved.find((entry) => entry.id === item.id);
+        if (saved.some((entry) => (entry.id === item.id || entry.name === item.name) && sameDeckCards(entry.cards, item.cards))) { skipped += 1; continue; }
+        // 같은 id인데 내용이 다르면 기존 덱을 지우지 않고 복원본을 따로 추가한다.
+        const record = { ...item, id: typeof item.id === "string" && !sameId ? item.id : crypto.randomUUID(), name: sameId ? `${item.name} (복원)` : item.name, updatedAt: item.updatedAt || new Date().toISOString() };
+        saved.push(record);
+        added += 1;
+      }
+      localStorage.setItem(DECK_LIBRARY_KEY, JSON.stringify(saved));
+      let restoredCurrent = false;
+      if (currentDeck?.length && !deck.size) {
+        localStorage.setItem(DECK_STORAGE_KEY, JSON.stringify(currentDeck));
+        restoreDeck();
+        renderDeck();
+        render();
+        restoredCurrent = deck.size > 0;
+      }
+      if (proxyLayout && !localStorage.getItem(PROXY_LAYOUT_STORAGE_KEY)) {
+        localStorage.setItem(PROXY_LAYOUT_STORAGE_KEY, JSON.stringify(proxyLayout));
+        restoreProxyLayout();
+      }
+      renderDeckLibrary();
+      el.deckLibraryStatus.textContent = `덱 ${added}개를 복원했습니다.${skipped ? ` 이미 있는 같은 덱 ${skipped}개는 건너뛰었습니다.` : ""}${restoredCurrent ? " 편집 중이던 덱도 복원했습니다." : ""}${missing ? ` 현재 카드 목록에 없는 카드 ${missing}장은 제외했습니다.` : ""}`;
+    } catch { el.deckLibraryStatus.textContent = "백업 파일을 복원하지 못했습니다. 파일과 브라우저의 로컬 저장소 설정을 확인해 주세요."; }
+  }
+
   function writeProxyControls() {
     el.proxyCardSize.value = String(Math.round(state.proxy.cardSize * 10) / 10);
     el.proxyGapX.value = String(state.proxy.gapX);
@@ -770,35 +888,100 @@
     render();
   }
 
+  function deckExportText() {
+    const entries = [...deck.values()].sort((a, b) => Number(b.card.cardType === "디지타마") - Number(a.card.cardType === "디지타마") || String(a.card.cardNo).localeCompare(String(b.card.cardNo), undefined, { numeric: true }));
+    return ["// DigimonCard.io Deck List", ...entries.map(({ card, count }) => {
+      const code = String(card.cardNo).toUpperCase().replace(/^(BT|EX|ST|RB|LM)K?-/, "$1");
+      return `${count} ${String(card.name || "Card").replace(/[\r\n]/g, " ")} ${code}`;
+    })].join("\n");
+  }
+
+  function openDeckExport() {
+    if (!deck.size) { showDeckAlert("내보낼 카드를 먼저 덱에 추가해 주세요."); return; }
+    $("#deckExportText").value = deckExportText();
+    $("#deckExportStatus").textContent = "";
+    $("#deckExportDialog").showModal();
+  }
+
   function proxyCardMarkup(card, index) {
     const imageUrl = safeUrl(card.imageUrl);
     const image = imageUrl
-      ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(`${card.name} ${card.cardNo} 프록시 카드 이미지`)}" loading="eager" />`
+      ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(`${card.name} ${card.cardNo} 프록시 카드 이미지`)}" loading="lazy" />`
       : fallbackMarkup(card);
     return `<button class="proxy-card-tile" type="button" data-proxy-index="${index}" aria-label="${escapeHtml(`${card.name} ${card.cardNo} 프록시 배치에서 제거`)}">${image}</button>`;
   }
 
+  const proxyGuideStyles = `
+    .proxy-guides { position: absolute; inset: 0; z-index: 1; pointer-events: none; color: #79caff; }
+    .proxy-guide { position: absolute; box-sizing: border-box; }
+    .proxy-guide-vertical {
+      top: max(0%, calc(50% - 1.5 * var(--proxy-card-height) - var(--proxy-gap-y) - 1%));
+      bottom: max(0%, calc(50% - 1.5 * var(--proxy-card-height) - var(--proxy-gap-y) - 1%));
+      border-left: 1px solid currentColor; transform: translateX(-50%);
+    }
+    .proxy-guide-horizontal {
+      left: max(0%, calc(50% - 1.5 * var(--proxy-card-width) - var(--proxy-gap-x) - 1.4%));
+      right: max(0%, calc(50% - 1.5 * var(--proxy-card-width) - var(--proxy-gap-x) - 1.4%));
+      border-top: 1px solid currentColor; transform: translateY(-50%);
+    }`;
+
+  function proxyGuideMarkup() {
+    return `<div class="proxy-guides" aria-hidden="true">
+      <span class="proxy-guide proxy-guide-vertical" style="left:calc(50% - (var(--proxy-card-width) + var(--proxy-gap-x)) / 2)"></span>
+      <span class="proxy-guide proxy-guide-vertical" style="left:calc(50% + (var(--proxy-card-width) + var(--proxy-gap-x)) / 2)"></span>
+      <span class="proxy-guide proxy-guide-horizontal" style="top:calc(50% - (var(--proxy-card-height) + var(--proxy-gap-y)) / 2)"></span>
+      <span class="proxy-guide proxy-guide-horizontal" style="top:calc(50% + (var(--proxy-card-height) + var(--proxy-gap-y)) / 2)"></span>
+    </div>`;
+  }
+
   function renderProxy() {
+    const { proxyFrame, proxyCarousel, proxyTrack } = el;
     const cardHeight = state.proxy.cardSize * PROXY_CARD_RATIO;
-    el.proxyPaper.style.setProperty("--proxy-card-width", `${(state.proxy.cardSize / 210) * 100}%`);
-    el.proxyPaper.style.setProperty("--proxy-card-height", `${(cardHeight / 297) * 100}%`);
-    el.proxyPaper.style.setProperty("--proxy-gap-x", `${(state.proxy.gapX / 210) * 100}%`);
-    el.proxyPaper.style.setProperty("--proxy-gap-y", `${(state.proxy.gapY / 297) * 100}%`);
-    el.proxyPaper.style.setProperty("--proxy-card-width-mm", `${state.proxy.cardSize}mm`);
-    el.proxyPaper.style.setProperty("--proxy-card-height-mm", `${cardHeight}mm`);
-    el.proxyPaper.style.setProperty("--proxy-gap-x-mm", `${state.proxy.gapX}mm`);
-    el.proxyPaper.style.setProperty("--proxy-gap-y-mm", `${state.proxy.gapY}mm`);
-    el.proxyPaper.dataset.paperTone = state.proxy.paperTone;
-    el.proxyPaper.classList.toggle("is-normalized", state.proxy.normalize);
-    const paperFrame = el.proxyPaper.parentElement;
-    const availableWidth = Math.max(260, (paperFrame?.clientWidth || 0) - 14);
-    // 카드 추가로 문서의 스크롤 위치가 바뀌어도 A4 미리보기의 배율은 유지한다.
-    const availableHeight = Math.max(360, window.innerHeight - 340);
-    const previewHeight = Math.min(1122.52, availableHeight, availableWidth * (297 / 210));
-    el.proxyPaper.style.width = `${Math.floor(previewHeight * (210 / 297))}px`;
-    el.proxyPaper.style.height = `${Math.floor(previewHeight)}px`;
+    const frameWidth = Math.max(1, proxyFrame.clientWidth - 14);
+    const gap = frameWidth < 420 ? 8 : 12;
+    const sliver = Math.max(18, Math.min(46, Math.round(frameWidth * .07)));
+    const paperWidth = Math.floor(Math.max(1, Math.min(793.7,
+      Math.max(240, window.innerHeight - 400) * 210 / 297,
+      frameWidth - (gap + sliver) * 2,
+    )));
+    proxyCarousel.style.setProperty("--proxy-page-gap", `${gap}px`);
+    proxyCarousel.style.setProperty("--proxy-sliver", `${sliver}px`);
+    proxyCarousel.style.setProperty("--proxy-page-width", `${paperWidth}px`);
+    proxyCarousel.style.setProperty("--proxy-card-width", `${(state.proxy.cardSize / 210) * 100}%`);
+    proxyCarousel.style.setProperty("--proxy-card-height", `${(cardHeight / 297) * 100}%`);
+    proxyCarousel.style.setProperty("--proxy-gap-x", `${(state.proxy.gapX / 210) * 100}%`);
+    proxyCarousel.style.setProperty("--proxy-gap-y", `${(state.proxy.gapY / 297) * 100}%`);
+    proxyCarousel.style.setProperty("--proxy-card-width-mm", `${state.proxy.cardSize}mm`);
+    proxyCarousel.style.setProperty("--proxy-card-height-mm", `${cardHeight}mm`);
+    proxyCarousel.style.setProperty("--proxy-gap-x-mm", `${state.proxy.gapX}mm`);
+    proxyCarousel.style.setProperty("--proxy-gap-y-mm", `${state.proxy.gapY}mm`);
+    proxyCarousel.dataset.paperTone = state.proxy.paperTone;
+    proxyCarousel.classList.toggle("is-normalized", state.proxy.normalize);
+    const pages = Math.max(1, Math.ceil(proxyCards.length / 9));
+    proxyPage = Math.max(0, Math.min(proxyPage, pages - 1));
+    if (proxyContentDirty) {
+      proxyTrack.innerHTML = Array.from({ length: pages }, (_, page) => {
+        const tiles = proxyCards.slice(page * 9, page * 9 + 9)
+          .map((card, index) => proxyCardMarkup(card, page * 9 + index)).join("");
+        return `<section class="proxy-paper" aria-label="A4 ${page + 1}페이지">
+          <div class="proxy-card-grid">${tiles}</div>${tiles ? proxyGuideMarkup() : ""}
+          <button type="button" class="proxy-page-jump" data-proxy-page="${page}" aria-label="A4 ${page + 1}페이지로 이동" hidden></button>
+        </section>`;
+      }).join("");
+      proxyContentDirty = false;
+    }
+    [...proxyTrack.children].forEach((paper, page) => {
+      const current = page === proxyPage;
+      paper.classList.toggle("is-current", current);
+      paper.dataset.side = page < proxyPage ? "left" : "right";
+      paper.firstElementChild.inert = !current;
+      paper.lastElementChild.hidden = current || Math.abs(page - proxyPage) !== 1;
+    });
+    proxyTrack.style.setProperty("--proxy-active-page", proxyPage);
     el.proxyCount.textContent = proxyCards.length;
-    el.proxyGrid.innerHTML = proxyCards.map(proxyCardMarkup).join("");
+    $("#proxyPageStatus").textContent = `${proxyPage + 1} / ${pages} 페이지 · 이 페이지 ${Math.min(9, Math.max(0, proxyCards.length - proxyPage * 9))}장`;
+    $("#proxyPrevious").disabled = proxyPage === 0;
+    $("#proxyNext").disabled = proxyPage >= pages - 1;
     el.proxyToneButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.paperTone === state.proxy.paperTone)));
   }
 
@@ -818,23 +1001,24 @@
   }
 
   function addCardToProxy(card) {
-    if (proxyCards.length >= 9) {
-      showDeckAlert("A4 한 장에는 카드 9장까지만 배치할 수 있습니다.");
-      return;
-    }
     proxyCards.push(card);
+    proxyContentDirty = true;
+    proxyPage = Math.floor((proxyCards.length - 1) / 9);
     renderProxy();
   }
 
   function removeCardFromProxy(index) {
     if (!Number.isInteger(index) || !proxyCards[index]) return;
     proxyCards.splice(index, 1);
+    proxyContentDirty = true;
     renderProxy();
   }
 
   function clearProxy() {
     if (!proxyCards.length) return;
     proxyCards.length = 0;
+    proxyContentDirty = true;
+    proxyPage = 0;
     renderProxy();
   }
 
@@ -861,7 +1045,11 @@
         ? `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(`${card.name} ${card.cardNo}`)}" />`
         : `<div class="missing-card"><strong>${escapeHtml(card.cardNo)}</strong><span>${escapeHtml(card.name)}</span></div>`
       }</div>`;
-    }).join("");
+    });
+    const pageMarkup = [];
+    for (let start = 0; start < cardMarkup.length; start += 9) {
+      pageMarkup.push(`<main class="proxy-page">${cardMarkup.slice(start, start + 9).join("")}${proxyGuideMarkup()}</main>`);
+    }
 
     printWindow.document.open();
     printWindow.document.write(`<!doctype html>
@@ -873,9 +1061,14 @@
           <style>
             @page { size: A4 portrait; margin: 0; }
             * { box-sizing: border-box; }
-            html, body { width: 210mm; height: 297mm; margin: 0; padding: 0; background: ${paperColor}; }
+            html, body { width: 210mm; margin: 0; padding: 0; background: ${paperColor}; }
             body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             .proxy-page {
+              position: relative;
+              --proxy-card-width: ${state.proxy.cardSize}mm;
+              --proxy-card-height: ${cardHeight}mm;
+              --proxy-gap-x: ${state.proxy.gapX}mm;
+              --proxy-gap-y: ${state.proxy.gapY}mm;
               display: grid;
               width: 210mm;
               height: 297mm;
@@ -886,7 +1079,12 @@
               column-gap: ${state.proxy.gapX}mm;
               row-gap: ${state.proxy.gapY}mm;
               background: ${paperColor};
+              break-after: page;
+              page-break-after: always;
+              break-inside: avoid;
             }
+            .proxy-page:last-child { break-after: auto; page-break-after: auto; }
+            ${proxyGuideStyles}
             .proxy-card { width: ${state.proxy.cardSize}mm; height: ${cardHeight}mm; overflow: hidden; }
             .proxy-card img { display: block; width: 100%; height: 100%; object-fit: ${imageFit}; }
             .missing-card { display: grid; width: 100%; height: 100%; place-content: center; gap: 6px; padding: 8px; border: 1px solid #9aa7b8; background: #f7f9fc; color: #182236; font: 700 12px/1.3 system-ui, sans-serif; text-align: center; }
@@ -894,7 +1092,7 @@
             @media print { html, body, .proxy-page { background: ${paperColor} !important; } }
           </style>
         </head>
-        <body><main class="proxy-page">${cardMarkup}</main></body>
+        <body>${pageMarkup.join("")}</body>
       </html>`);
     printWindow.document.close();
 
@@ -956,6 +1154,7 @@
   }
 
   function setPage(page) {
+    if (el.panel.classList.contains("is-open")) closeFilters(false);
     if (deckWide) setDeckWide(false, false);
     state.page = ["deck", "proxy"].includes(page) ? page : "cards";
     const isDeckPage = state.page === "deck";
@@ -1156,11 +1355,11 @@
     $("#closeFilters").focus();
   }
 
-  function closeFilters() {
+  function closeFilters(restoreFocus = true) {
     el.panel.classList.remove("is-open");
     el.backdrop.hidden = true;
     document.body.classList.remove("filter-open");
-    $("#openFilters").focus();
+    if (restoreFocus) $("#openFilters").focus();
   }
 
   function bindEvents() {
@@ -1244,11 +1443,18 @@
       event.preventDefault();
       openCard(entry.card);
     });
-    el.proxyGrid.addEventListener("click", (event) => {
+    el.proxyTrack.addEventListener("click", (event) => {
+      const page = event.target.closest("[data-proxy-page]");
+      if (page) {
+        proxyPage = Number(page.dataset.proxyPage);
+        el.proxyCarousel.focus({ preventScroll: true });
+        renderProxy();
+        return;
+      }
       const tile = event.target.closest("[data-proxy-index]");
       if (tile) removeCardFromProxy(Number(tile.dataset.proxyIndex));
     });
-    el.proxyGrid.addEventListener("contextmenu", (event) => {
+    el.proxyTrack.addEventListener("contextmenu", (event) => {
       const tile = event.target.closest("[data-proxy-index]");
       const card = proxyCards[Number(tile?.dataset.proxyIndex)];
       if (!card) return;
@@ -1270,6 +1476,13 @@
     $("#closeDeckSave").addEventListener("click", () => el.deckSaveDialog.close());
     bindDeckModalBackdrop(el.deckSaveDialog);
     $("#closeDeckLibrary").addEventListener("click", () => el.deckLibrary.close());
+    $("#downloadDeckBackup").addEventListener("click", downloadDeckBackup);
+    $("#openDeckRestore").addEventListener("click", () => $("#deckRestoreFile").click());
+    $("#deckRestoreFile").addEventListener("change", async (event) => {
+      const [file] = event.target.files;
+      if (file) await restoreDeckBackup(file);
+      event.target.value = "";
+    });
     bindDeckModalBackdrop(el.deckLibrary);
     el.savedDeckList.addEventListener("click", (event) => {
       const rename = event.target.closest("[data-rename-deck]");
@@ -1295,6 +1508,22 @@
       } catch { el.deckLibraryStatus.textContent = "저장된 덱을 삭제하지 못했습니다."; }
     });
     el.proxyClear.addEventListener("click", clearProxy);
+    $("#proxyPrevious").addEventListener("click", () => { proxyPage -= 1; renderProxy(); });
+    $("#proxyNext").addEventListener("click", () => { proxyPage += 1; renderProxy(); });
+    $("#openDeckExport").addEventListener("click", openDeckExport);
+    $("#closeDeckExport").addEventListener("click", () => $("#deckExportDialog").close());
+    bindDeckModalBackdrop($("#deckExportDialog"));
+    $("#copyDeckExport").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText($("#deckExportText").value); $("#deckExportStatus").textContent = "복사했습니다. Aegis의 덱 가져오기에 붙여넣으세요."; }
+      catch { $("#deckExportText").focus(); $("#deckExportText").select(); $("#deckExportStatus").textContent = "자동 복사가 차단됐습니다. 선택된 텍스트를 Ctrl+C로 복사해 주세요."; }
+    });
+    $("#downloadDeckExport").addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([$("#deckExportText").value], { type: "text/plain;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url; link.download = "digimon-deck.txt"; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      $("#deckExportStatus").textContent = "TXT 파일을 저장했습니다.";
+    });
     [el.proxyCardSize, el.proxyGapX, el.proxyGapY, el.proxyNormalize].forEach((control) => {
       control.addEventListener("change", syncProxyLayout);
     });
@@ -1305,6 +1534,7 @@
     }));
     el.printProxy.addEventListener("click", printProxy);
     window.addEventListener("resize", () => {
+      if (window.innerWidth > 880 && el.panel.classList.contains("is-open")) closeFilters(false);
       if (state.page === "proxy") renderProxy();
     });
     el.loadMore.addEventListener("click", () => { state.visible += PAGE_SIZE; render(); });
