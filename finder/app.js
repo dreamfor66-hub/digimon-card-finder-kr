@@ -888,10 +888,12 @@
     render();
   }
 
+  const deckExportCode = (cardNo) => String(cardNo).toUpperCase().replace(/^(BT|EX|ST|RB|LM)K?-/, "$1");
+
   function deckExportText() {
     const entries = [...deck.values()].sort((a, b) => Number(b.card.cardType === "디지타마") - Number(a.card.cardType === "디지타마") || String(a.card.cardNo).localeCompare(String(b.card.cardNo), undefined, { numeric: true }));
     return ["// DigimonCard.io Deck List", ...entries.map(({ card, count }) => {
-      const code = String(card.cardNo).toUpperCase().replace(/^(BT|EX|ST|RB|LM)K?-/, "$1");
+      const code = deckExportCode(card.cardNo);
       return `${count} ${String(card.name || "Card").replace(/[\r\n]/g, " ")} ${code}`;
     })].join("\n");
   }
@@ -901,6 +903,91 @@
     $("#deckExportText").value = deckExportText();
     $("#deckExportStatus").textContent = "";
     $("#deckExportDialog").showModal();
+  }
+
+  function parseDeckImport(text, catalog) {
+    const byCode = new Map();
+    let maxCodeWords = 1;
+    const priority = (card) => Number(Boolean(card.isParallel)) * 2 + Number(Boolean(card.isEventCard));
+    for (const card of catalog) {
+      if (!card.cardNo) continue;
+      const key = normalize(deckExportCode(card.cardNo));
+      maxCodeWords = Math.max(maxCodeWords, key.split(" ").length);
+      const previous = byCode.get(key);
+      if (!previous || priority(card) < priority(previous)) byCode.set(key, card);
+    }
+
+    const entries = new Map();
+    const totals = { main: 0, digitama: 0 };
+    const errors = [];
+    for (const [i, line] of text.split(/\r\n?|\n/).entries()) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("#")) continue;
+      const match = /^(\d+)\s+(.+)$/.exec(trimmed);
+      const count = Number(match?.[1]);
+      if (!match || !Number.isSafeInteger(count) || count < 1) {
+        errors.push((i + 1) + "줄: 매수와 카드 번호를 확인해 주세요.");
+        continue;
+      }
+
+      // The last field is the number; a few legacy numbers have spaces.
+      const fields = normalize(match[2]).split(" ");
+      let card;
+      for (let start = Math.max(0, fields.length - maxCodeWords); start < fields.length && !card; start++) {
+        card = byCode.get(normalize(deckExportCode(fields.slice(start).join(" "))));
+      }
+      if (!card) {
+        errors.push((i + 1) + "줄: 카드 번호를 찾을 수 없습니다 (" + fields.at(-1).toUpperCase().slice(0, 32) + ").");
+        continue;
+      }
+
+      const key = deckCardKey(card);
+      const added = entries.get(key)?.count || 0;
+      const limit = deckCardLimit(card);
+      const group = card.cardType === "디지타마" ? "digitama" : "main";
+      const capacity = group === "digitama" ? DIGITAMA_DECK_LIMIT : MAIN_DECK_LIMIT;
+      if (count > limit - added) {
+        errors.push((i + 1) + "줄: " + card.cardNo + " 카드는 최대 " + limit + "장까지 넣을 수 있습니다.");
+      } else if (count > capacity - totals[group]) {
+        errors.push((i + 1) + "줄: " + (group === "digitama" ? "디지타마 덱" : "메인 덱") + "은 최대 " + capacity + "장입니다.");
+      } else {
+        entries.set(key, { card, count: added + count, limit });
+        totals[group] += count;
+      }
+    }
+    return { entries, errors, total: totals.main + totals.digitama };
+  }
+
+  function setDeckImportStatus(message, isError = false) {
+    const status = $("#deckImportStatus");
+    status.classList.toggle("is-error", isError);
+    status.textContent = message;
+    $("#deckImportText").setAttribute("aria-invalid", String(isError));
+  }
+
+  function openDeckImport() {
+    $("#deckImportForm").reset();
+    setDeckImportStatus("");
+    $("#deckImportDialog").showModal();
+  }
+
+  function importDeck(event) {
+    event.preventDefault();
+    const { entries, errors, total } = parseDeckImport($("#deckImportText").value, cards);
+    if (errors.length || !total) {
+      const details = errors.slice(0, 3);
+      if (errors.length > 3) details.push("외 " + (errors.length - 3) + "줄을 확인해 주세요.");
+      setDeckImportStatus(details.join("\n") || "내보낸 덱 텍스트를 붙여넣어 주세요.", true);
+      return;
+    }
+    deck.clear();
+    for (const [key, entry] of entries) deck.set(key, entry);
+    activeSavedDeckId = null;
+    el.savedDeckName.value = "";
+    saveDeck();
+    renderDeck();
+    render();
+    setDeckImportStatus(total + "장을 현재 덱으로 가져왔습니다.");
   }
 
   function proxyCardMarkup(card, index) {
@@ -1513,6 +1600,12 @@
     $("#openDeckExport").addEventListener("click", openDeckExport);
     $("#closeDeckExport").addEventListener("click", () => $("#deckExportDialog").close());
     bindDeckModalBackdrop($("#deckExportDialog"));
+    const deckImportDialog = $("#deckImportDialog");
+    $("#openDeckImport").addEventListener("click", openDeckImport);
+    $("#closeDeckImport").addEventListener("click", () => deckImportDialog.close());
+    $("#deckImportForm").addEventListener("submit", importDeck);
+    $("#deckImportText").addEventListener("input", () => setDeckImportStatus(""));
+    bindDeckModalBackdrop(deckImportDialog);
     $("#copyDeckExport").addEventListener("click", async () => {
       try { await navigator.clipboard.writeText($("#deckExportText").value); $("#deckExportStatus").textContent = "복사했습니다. Aegis의 덱 가져오기에 붙여넣으세요."; }
       catch { $("#deckExportText").focus(); $("#deckExportText").select(); $("#deckExportStatus").textContent = "자동 복사가 차단됐습니다. 선택된 텍스트를 Ctrl+C로 복사해 주세요."; }

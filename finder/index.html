@@ -9,7 +9,7 @@
       content="개인용 디지몬 카드 다중 조건 검색 도구"
     />
     <title>디지몬 카드 검색기</title>
-    <link rel="stylesheet" href="styles.css?v=48" />
+    <link rel="stylesheet" href="styles.css?v=49" />
   </head>
   <body>
     <a class="skip-link" href="#results">검색 결과로 건너뛰기</a>
@@ -229,6 +229,7 @@
                 <button id="openDeckSave" type="button">저장</button>
                 <button id="openDeckLibrary" type="button">내 덱 리스트</button>
                 <button id="openDeckExport" type="button">내보내기</button>
+                <button id="openDeckImport" type="button">가져오기</button>
               </div>
               <h2 id="deckWorkbenchTitle">현재 덱 <span><b id="deckTotalCount">0</b>장</span></h2>
               <div class="deck-capacities" aria-label="덱 장수">
@@ -362,6 +363,20 @@
       <p id="deckExportStatus" class="deck-library-status" role="status" aria-live="polite"></p>
     </dialog>
 
+    <dialog id="deckImportDialog" class="deck-library-dialog" aria-labelledby="deckImportTitle">
+      <div class="deck-library-heading">
+        <h2 id="deckImportTitle">덱 가져오기</h2>
+        <button id="closeDeckImport" class="secondary-button" type="button">닫기</button>
+      </div>
+      <p id="deckImportHint" class="deck-library-hint">‘내보내기’에서 복사한 텍스트를 붙여넣으세요. 현재 편집 중인 덱만 교체되며, 저장한 덱은 그대로 남습니다. 같은 카드에 여러 판본이 있으면 기본판을 우선 사용합니다.</p>
+      <form id="deckImportForm">
+        <label for="deckImportText">가져올 카드 목록</label>
+        <textarea id="deckImportText" class="deck-import-text" rows="7" maxlength="20000" spellcheck="false" autocomplete="off" autofocus aria-describedby="deckImportHint deckImportStatus" placeholder="// DigimonCard.io Deck List&#10;4 피코데블몬 P-198"></textarea>
+        <p id="deckImportStatus" class="deck-library-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <div class="deck-export-actions"><button class="primary-button" type="submit">현재 덱으로 가져오기</button></div>
+      </form>
+    </dialog>
+
     <dialog id="deckAlertDialog" class="deck-alert-dialog" aria-labelledby="deckAlertTitle">
       <section class="deck-alert-card">
         <p id="deckAlertTitle" class="deck-alert-kicker">카드를 추가할 수 없어요</p>
@@ -371,6 +386,6 @@
     </dialog>
 
     <script src="data/cards.js?v=metadata-4"></script>
-    <script src="app.js?v=37"></script>
+    <script src="app.js?v=38"></script>
   </body>
 </html>
